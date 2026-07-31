@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Queue Control — Ticketing System</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div class="stub-strip" aria-hidden="true">
+  <span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span>
+</div>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark">QC</span>
+    <div class="brand-text">
+      <strong>Queue Control</strong>
+      <small>Ticketing &amp; Counter System</small>
+    </div>
+  </div>
+
+  <nav class="tabs" role="tablist" aria-label="Views">
+    <button class="tab-btn is-active" data-view="kiosk" role="tab" aria-selected="true">01 · Kiosk</button>
+    <button class="tab-btn" data-view="board" role="tab" aria-selected="false">02 · Display Board</button>
+    <button class="tab-btn" data-view="cashier" role="tab" aria-selected="false">03 · Cashier Panels</button>
+  </nav>
+
+  <div class="sound-toggle">
+    <span class="conn-indicator" id="connIndicator">Connecting…</span>
+    <label class="switch">
+      <input type="checkbox" id="soundToggle" checked>
+      <span>Announcements</span>
+    </label>
+  </div>
+</header>
+
+<main>
+
+  <!-- ============ KIOSK VIEW ============ -->
+  <section class="view is-active" id="view-kiosk" role="tabpanel">
+    <div class="view-head">
+      <span class="eyebrow">Take a number</span>
+      <h1>Print your ticket</h1>
+      <p class="sub">Choose the regular line, or the priority line for seniors, PWDs, pregnant customers, and other qualified guests.</p>
+    </div>
+
+    <div class="kiosk-grid">
+      <div class="kiosk-card kiosk-card--regular">
+        <div class="kiosk-card-top">
+          <span class="line-tag">Line R</span>
+          <h2>Regular</h2>
+          <p>Standard queue, served in order.</p>
+          <div class="kiosk-stat"><span id="regWaitingCount">0</span> waiting</div>
+        </div>
+        <button class="take-btn take-btn--regular" id="btnTakeRegular">Take a number</button>
+      </div>
+
+      <div class="kiosk-card kiosk-card--priority">
+        <div class="kiosk-card-top">
+          <span class="line-tag">Line P</span>
+          <h2>Priority</h2>
+          <p>Served ahead of the regular line.</p>
+          <div class="kiosk-stat"><span id="priWaitingCount">0</span> waiting</div>
+        </div>
+        <label class="custom-number-label" for="customNumberInput">Custom number (optional)</label>
+        <input type="text" id="customNumberInput" placeholder="e.g. P-VIP or leave blank" maxlength="12">
+        <button class="take-btn take-btn--priority" id="btnTakePriority">Take a number</button>
+      </div>
+    </div>
+
+    <div class="ticket-out" id="ticketOut" hidden>
+      <div class="ticket" id="ticketCard">
+        <div class="ticket-notch ticket-notch--left"></div>
+        <div class="ticket-notch ticket-notch--right"></div>
+        <span class="ticket-eyebrow" id="ticketLineLabel">LINE R</span>
+        <span class="ticket-number" id="ticketNumber">R-001</span>
+        <span class="ticket-caption" id="ticketPosition">You are next in line</span>
+        <span class="ticket-time" id="ticketTime"></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ DISPLAY BOARD VIEW ============ -->
+  <section class="view" id="view-board" role="tabpanel">
+    <div class="view-head view-head--board">
+      <div>
+        <span class="eyebrow">Public display</span>
+        <h1>Now serving</h1>
+      </div>
+      <div class="board-counters">
+        <div class="board-counter"><span class="dot dot--regular"></span>Regular waiting <strong id="boardRegCount">0</strong></div>
+        <div class="board-counter"><span class="dot dot--priority"></span>Priority waiting <strong id="boardPriCount">0</strong></div>
+      </div>
+    </div>
+
+    <div class="board-grid" id="boardGrid"><!-- window panels injected by JS --></div>
+
+    <div class="ticker">
+      <span class="ticker-label">Recently called</span>
+      <div class="ticker-track" id="tickerTrack"><span class="ticker-empty">No calls yet</span></div>
+    </div>
+  </section>
+
+  <!-- ============ CASHIER VIEW ============ -->
+  <section class="view" id="view-cashier" role="tabpanel">
+    <div class="view-head">
+      <span class="eyebrow">Counter controls</span>
+      <h1>Cashier panels</h1>
+      <p class="sub">Pick the window this device operates. Priority tickets are always offered before regular ones.</p>
+    </div>
+
+    <div class="window-select" id="windowSelect">
+      <p class="select-label">Which window is this?</p>
+      <div class="window-select-grid" id="windowSelectGrid"><!-- window buttons injected by JS --></div>
+    </div>
+
+    <div class="cashier-single" id="cashierSingle" hidden>
+      <div class="cashier-single-head">
+        <button class="switch-window-btn" id="btnSwitchWindow">← Switch window</button>
+      </div>
+      <div class="cashier-panel-wrap" id="cashierPanelWrap"><!-- single panel injected by JS --></div>
+    </div>
+
+    <div class="admin-row">
+      <button class="admin-btn" id="btnReset">Reset entire system</button>
+      <span class="admin-hint">Clears all queues, counters, and window states — on every device.</span>
+    </div>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <span>Open this page on any device on the same server — kiosk, display board, and every cashier stay in sync automatically.</span>
+</footer>
+
+<script src="script.js"></script>
+</body>
+</html>
