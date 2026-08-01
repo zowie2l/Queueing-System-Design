@@ -1,10 +1,6 @@
 {
   "name": "queue-control",
   "version": "1.0.0",
-  "description": "Multi-device queue ticketing system: kiosk, public display board, and 5 cashier panels, synced in real time.",
-  "main": "server.js",
-  "scripts": {
-    "start": "node server.js"
-  },
-  "dependencies": {}
+  "private": true,
+  "description": "Front-end-only queue ticketing system with kiosk, display board, and cashier panels."
 }
