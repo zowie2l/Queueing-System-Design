@@ -1,11 +1,9 @@
 /* ============================================================
-   Queue Control — app logic (multi-device)
-   Shared state lives on the server (server.js). Every device
-   that opens this page gets the current state on load, then
-   receives live pushes over Server-Sent Events whenever any
-   device (kiosk, board, or a cashier) makes a change.
-   The "Announcements" preference is the one thing kept local
-   to this device, since it's a per-speaker setting.
+   Queue Control — front-end-only app logic
+   The page stores its queue state in localStorage, so it runs
+   without a server, PHP API, or Node backend. Multiple tabs on
+   the same browser can stay in sync through the storage event.
+   The "Announcements" preference is kept locally per device.
    ============================================================ */
 
 (function () {
@@ -13,70 +11,57 @@
 
   const NUM_WINDOWS = 5;
   const SOUND_KEY = "qc_sound_enabled";
+  const STORAGE_KEY = "qc_frontend_state_v1";
+  const SELECTED_WINDOW_KEY = "qc_selected_window";
 
-  let state = {
-    regularQueue: [],
-    priorityQueue: [],
-    windows: {},
-    log: [],
-  };
+  let state = null;
   let lastSeenLogId = 0;
-  let connected = false;
+  let activeWinId = null;
 
   function soundEnabled() { return localStorage.getItem(SOUND_KEY) !== "false"; }
   function pad(n) { return String(n).padStart(3, "0"); }
 
-  // ---------- server communication ----------
-  async function postAction(type, payload) {
-    try {
-      const res = await fetch("/api/action", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type, payload }),
-      });
-      const data = await res.json();
-      if (data.error) flashMessage(data.error);
-      return data;
-    } catch (e) {
-      flashMessage("Can't reach the server. Check your connection.");
-      return { error: "network" };
-    }
-  }
-
-  async function loadInitial() {
-    try {
-      const res = await fetch("/api/state");
-      const data = await res.json();
-      state = data;
-      lastSeenLogId = data.log.length ? data.log[0].id : 0;
-      render();
-    } catch (e) {
-      flashMessage("Can't reach the server. Is it running?");
-    }
-  }
-
-  function connectStream() {
-    const es = new EventSource("/events");
-    es.onopen = () => { connected = true; updateConnectionIndicator(); };
-    es.onerror = () => { connected = false; updateConnectionIndicator(); };
-    es.onmessage = (e) => {
-      connected = true;
-      updateConnectionIndicator();
-      try {
-        const data = JSON.parse(e.data);
-        state = data;
-        render();
-        announceNewCalls();
-      } catch (err) { /* ignore malformed frame */ }
+  function defaultState() {
+    const windows = {};
+    for (let i = 1; i <= NUM_WINDOWS; i++) windows[i] = { current: null, type: null, status: "idle" };
+    return {
+      regularQueue: [],
+      priorityQueue: [],
+      regularCounter: 0,
+      priorityCounter: 0,
+      windows,
+      log: [],
+      logIdCounter: 0,
     };
+  }
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return defaultState();
+      const parsed = JSON.parse(raw);
+      return Object.assign(defaultState(), parsed);
+    } catch (e) {
+      return defaultState();
+    }
+  }
+
+  function saveState() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  }
+
+  function syncFromStorage() {
+    state = loadState();
+    lastSeenLogId = state.log.length ? state.log[0].id : 0;
+    render();
+    announceNewCalls();
   }
 
   function announceNewCalls() {
     if (!state.log || state.log.length === 0) return;
     const newest = state.log[0];
     if (newest.id <= lastSeenLogId) return;
-    // announce every entry newer than what we've already spoken, oldest first
-    const toAnnounce = state.log.filter((e) => e.id > lastSeenLogId).reverse();
+    const toAnnounce = state.log.filter((entry) => entry.id > lastSeenLogId).reverse();
     lastSeenLogId = newest.id;
     toAnnounce.forEach((entry) => {
       announce(entry.number, entry.winId);
@@ -85,22 +70,95 @@
   }
 
   // ---------- ticket issuing ----------
-  async function issueRegular() {
-    const result = await postAction("issueRegular", {});
-    if (!result.error) showTicket(result, "regular");
+  function issueRegular() {
+    state.regularCounter += 1;
+    const number = "R-" + pad(state.regularCounter);
+    state.regularQueue.push({ number, ts: Date.now() });
+    saveState();
+    render();
+    showTicket({ number, position: state.regularQueue.length }, "regular");
   }
 
-  async function issuePriority(custom) {
-    const result = await postAction("issuePriority", { custom });
-    if (!result.error) showTicket(result, "priority");
+  function issuePriority(custom) {
+    let number;
+    if (custom && String(custom).trim()) {
+      number = String(custom).trim().toUpperCase().slice(0, 12);
+    } else {
+      state.priorityCounter += 1;
+      number = "P-" + pad(state.priorityCounter);
+    }
+    state.priorityQueue.push({ number, ts: Date.now() });
+    saveState();
+    render();
+    showTicket({ number, position: state.priorityQueue.length }, "priority");
   }
 
   // ---------- cashier actions ----------
-  function callNext(winId) { postAction("callNext", { winId }); }
-  function recall(winId) { postAction("recall", { winId }); }
-  function completeService(winId) { postAction("complete", { winId }); }
-  function skipService(winId) { postAction("skip", { winId }); }
-  function resetSystem() { postAction("reset", {}); }
+  function callNext(winId) {
+    const win = state.windows[winId];
+    if (!win) return;
+
+    let ticket = null;
+    let type = null;
+
+    if (state.priorityQueue.length > 0) {
+      ticket = state.priorityQueue.shift();
+      type = "priority";
+    } else if (state.regularQueue.length > 0) {
+      ticket = state.regularQueue.shift();
+      type = "regular";
+    } else {
+      flashMessage("No tickets waiting in either line.");
+      return;
+    }
+
+    win.current = ticket.number;
+    win.type = type;
+    win.status = "serving";
+
+    state.logIdCounter += 1;
+    state.log.unshift({ id: state.logIdCounter, number: ticket.number, winId: Number(winId), ts: Date.now(), kind: "call" });
+    while (state.log.length > 12) state.log.pop();
+
+    saveState();
+    render();
+    announceNewCalls();
+  }
+
+  function recall(winId) {
+    const win = state.windows[winId];
+    if (!win || !win.current) {
+      flashMessage("This window is not currently serving anyone.");
+      return;
+    }
+
+    state.logIdCounter += 1;
+    state.log.unshift({ id: state.logIdCounter, number: win.current, winId: Number(winId), ts: Date.now(), kind: "recall" });
+    while (state.log.length > 12) state.log.pop();
+
+    saveState();
+    render();
+    announceNewCalls();
+  }
+
+  function completeService(winId) {
+    const win = state.windows[winId];
+    if (!win) return;
+    win.current = null;
+    win.type = null;
+    win.status = "idle";
+    saveState();
+    render();
+  }
+
+  function skipService(winId) { completeService(winId); }
+
+  function resetSystem() {
+    state = defaultState();
+    lastSeenLogId = 0;
+    saveState();
+    render();
+  }
 
   // ---------- audio / speech (per-device) ----------
   let audioCtx = null;
@@ -151,7 +209,6 @@
 
   // ---------- rendering ----------
   const els = {};
-  const pendingFlash = new Set();
 
   function cacheEls() {
     els.regWaitingCount = document.getElementById("regWaitingCount");
@@ -171,7 +228,6 @@
     els.ticketNumber = document.getElementById("ticketNumber");
     els.ticketPosition = document.getElementById("ticketPosition");
     els.ticketTime = document.getElementById("ticketTime");
-    els.connIndicator = document.getElementById("connIndicator");
   }
 
   function buildBoardGrid() {
@@ -186,9 +242,6 @@
     }
     els.boardGrid.innerHTML = html;
   }
-
-  const SELECTED_WINDOW_KEY = "qc_selected_window";
-  let activeWinId = null;
 
   function buildWindowSelect() {
     let html = "";
@@ -266,14 +319,50 @@
     if (action === "skip") skipService(winId);
   }
 
-  function updateConnectionIndicator() {
-    if (!els.connIndicator) return;
-    els.connIndicator.textContent = connected ? "Live" : "Reconnecting…";
-    els.connIndicator.classList.toggle("is-live", connected);
-    els.connIndicator.classList.toggle("is-down", !connected);
+  function flashBoardWindow(winId) {
+    const flap = document.getElementById(`boardFlap-${winId}`);
+    if (!flap) return;
+    flap.classList.remove("flash");
+    void flap.offsetWidth;
+    flap.classList.add("flash");
+  }
+
+  function showTicket({ number, position }, type) {
+    els.ticketLineLabel.textContent = type === "priority" ? "LINE P — PRIORITY" : "LINE R — REGULAR";
+    els.ticketNumber.textContent = number;
+    const ahead = Math.max(position - 1, 0);
+    els.ticketPosition.textContent =
+      ahead === 0 ? "You are next in line" : `${ahead} ${ahead === 1 ? "person" : "people"} ahead of you`;
+    els.ticketTime.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    els.ticketOut.hidden = false;
+    els.ticketCard.style.animation = "none";
+    void els.ticketCard.offsetWidth;
+    els.ticketCard.style.animation = "";
+  }
+
+  function setupTabs() {
+    const tabBtns = document.querySelectorAll(".tab-btn");
+    tabBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const view = btn.getAttribute("data-view");
+        tabBtns.forEach((b) => {
+          b.classList.toggle("is-active", b === btn);
+          b.setAttribute("aria-selected", b === btn ? "true" : "false");
+        });
+        document.querySelectorAll(".view").forEach((v) => v.classList.remove("is-active"));
+        document.getElementById(`view-${view}`).classList.add("is-active");
+      });
+    });
+
+    const params = new URLSearchParams(window.location.search);
+    const requested = params.get("view");
+    if (requested && document.getElementById(`view-${requested}`)) {
+      document.querySelector(`.tab-btn[data-view="${requested}"]`).click();
+    }
   }
 
   function render() {
+    if (!state) state = loadState();
     const regQueue = state.regularQueue || [];
     const priQueue = state.priorityQueue || [];
     const windows = state.windows || {};
@@ -331,51 +420,6 @@
     }
   }
 
-  function flashBoardWindow(winId) {
-    const flap = document.getElementById(`boardFlap-${winId}`);
-    if (!flap) return;
-    flap.classList.remove("flash");
-    void flap.offsetWidth;
-    flap.classList.add("flash");
-  }
-
-  // ---------- ticket display in kiosk ----------
-  function showTicket({ number, position }, type) {
-    els.ticketLineLabel.textContent = type === "priority" ? "LINE P — PRIORITY" : "LINE R — REGULAR";
-    els.ticketNumber.textContent = number;
-    const ahead = Math.max(position - 1, 0);
-    els.ticketPosition.textContent =
-      ahead === 0 ? "You are next in line" : `${ahead} ${ahead === 1 ? "person" : "people"} ahead of you`;
-    els.ticketTime.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    els.ticketOut.hidden = false;
-    els.ticketCard.style.animation = "none";
-    void els.ticketCard.offsetWidth;
-    els.ticketCard.style.animation = "";
-  }
-
-  // ---------- view / tab switching ----------
-  function setupTabs() {
-    const tabBtns = document.querySelectorAll(".tab-btn");
-    tabBtns.forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const view = btn.getAttribute("data-view");
-        tabBtns.forEach((b) => {
-          b.classList.toggle("is-active", b === btn);
-          b.setAttribute("aria-selected", b === btn ? "true" : "false");
-        });
-        document.querySelectorAll(".view").forEach((v) => v.classList.remove("is-active"));
-        document.getElementById(`view-${view}`).classList.add("is-active");
-      });
-    });
-
-    const params = new URLSearchParams(window.location.search);
-    const requested = params.get("view");
-    if (requested && document.getElementById(`view-${requested}`)) {
-      document.querySelector(`.tab-btn[data-view="${requested}"]`).click();
-    }
-  }
-
-  // ---------- wiring ----------
   function setupKiosk() {
     document.getElementById("btnTakeRegular").addEventListener("click", issueRegular);
     document.getElementById("btnTakePriority").addEventListener("click", () => {
@@ -387,7 +431,7 @@
 
   function setupAdmin() {
     document.getElementById("btnReset").addEventListener("click", () => {
-      if (confirm("Reset all queues, counters, and window states on every connected device? This cannot be undone.")) {
+      if (confirm("Reset all queues, counters, and window states? This cannot be undone.")) {
         resetSystem();
       }
     });
@@ -401,7 +445,7 @@
     });
   }
 
-  document.addEventListener("DOMContentLoaded", async () => {
+  document.addEventListener("DOMContentLoaded", () => {
     cacheEls();
     buildBoardGrid();
     buildWindowSelect();
@@ -410,8 +454,15 @@
     setupKiosk();
     setupAdmin();
     setupSoundToggle();
-    updateConnectionIndicator();
-    await loadInitial();
-    connectStream();
+
+    state = loadState();
+    lastSeenLogId = state.log.length ? state.log[0].id : 0;
+    render();
+
+    window.addEventListener("storage", (event) => {
+      if (event.key === STORAGE_KEY) {
+        syncFromStorage();
+      }
+    });
   });
 })();
