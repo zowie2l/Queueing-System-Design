@@ -108,6 +108,32 @@ body{
 .tab-btn:hover{ color: var(--ink-text); }
 .tab-btn.is-active{ background: var(--teal); color: var(--ink); }
 
+.topbar-actions{ display:flex; align-items:center; gap: 14px; margin-left: auto; flex-wrap: wrap; }
+
+.server-config{ display:flex; align-items:center; gap: 8px; }
+.server-config input{
+  min-width: 220px;
+  background: var(--ink);
+  color: var(--ink-text);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 8px 12px;
+  font-family: var(--font-body);
+  font-size: 13px;
+}
+.server-config input:focus{ outline: 2px solid var(--teal); outline-offset: 1px; }
+.server-config button{
+  border: none;
+  border-radius: 999px;
+  background: var(--teal);
+  color: var(--ink);
+  padding: 8px 12px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: .5px;
+  cursor: pointer;
+}
+
 .sound-toggle{ display:flex; align-items:center; gap: 14px; }
 
 .conn-indicator{
