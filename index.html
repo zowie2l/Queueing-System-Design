@@ -29,12 +29,13 @@
     <button class="tab-btn" data-view="cashier" role="tab" aria-selected="false">03 · Cashier Panels</button>
   </nav>
 
-  <div class="sound-toggle">
-    <span class="conn-indicator" id="connIndicator">Connecting…</span>
-    <label class="switch">
-      <input type="checkbox" id="soundToggle" checked>
-      <span>Announcements</span>
-    </label>
+  <div class="topbar-actions">
+    <div class="sound-toggle">
+      <label class="switch">
+        <input type="checkbox" id="soundToggle" checked>
+        <span>Announcements</span>
+      </label>
+    </div>
   </div>
 </header>
 
@@ -134,7 +135,7 @@
 </main>
 
 <footer class="foot">
-  <span>Open this page on any device on the same server — kiosk, display board, and every cashier stay in sync automatically.</span>
+  <span>This queue runs entirely in the browser, using local storage so you can open it directly as a front-end-only experience.</span>
 </footer>
 
 <script src="script.js"></script>
